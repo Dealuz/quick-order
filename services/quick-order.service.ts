@@ -143,7 +143,16 @@ export const quickOrderService = {
     return response.data;
   },
 
-  async bulkPush(ids: string[]): Promise<{ success: boolean; data: { successful: string[]; failed: string[] } }> {
+  async bulkPush(ids: string[]): Promise<{
+    success: boolean;
+    data: {
+      results?: Array<{ id: string; success: boolean; error?: string }>;
+      successCount?: number;
+      failCount?: number;
+      successful?: string[];
+      failed?: string[];
+    };
+  }> {
     const response = await api.post("/quick-orders/push-bulk", { ids });
     return response.data;
   },
