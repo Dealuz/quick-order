@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import api from "@/lib/api";
+import { toBaseQuantityForValidation, UoMRelationshipLike } from "@/lib/order-helpers";
 
 // Shadcn components
 import { Button } from "@/components/ui/button";
@@ -88,8 +89,9 @@ export default function NewOrderPage() {
   const [isCheckingStock, setIsCheckingStock] = React.useState(false);
   const [lastTransportPrice, setLastTransportPrice] = React.useState<number>(0);
 
-  // UoMs
+  // UoMs & conversion relationships
   const [uoms, setUoms] = React.useState<any[]>([]);
+  const [uomRelationships, setUomRelationships] = React.useState<UoMRelationshipLike[]>([]);
   const [selectedUomId, setSelectedUomId] = React.useState<string>("");
 
   // Active tab for mobile
@@ -160,12 +162,20 @@ export default function NewOrderPage() {
       setIsCheckingStock(true);
       try {
         const stockId = selectedStockId === "all" ? selectedProduct.stockId : selectedStockId;
-        const stockRes = await quickOrderService.getStockAvailability(selectedProduct.id, stockId);
+        const [stockRes, priceRes, relRes] = await Promise.all([
+          quickOrderService.getStockAvailability(selectedProduct.id, stockId),
+          quickOrderService.getTransportPrice(selectedProduct.id, stockId),
+          api.get(`/unit-of-measure/relationships/${stockId}`).catch(() => ({ data: { success: false, data: [] } })),
+        ]);
         if (stockRes.success) {
           const qty = stockRes.data.available ?? (stockRes.data as any).availableQuantity;
           setAvailableStock(qty !== undefined ? Number(qty) : 0);
         }
-        const priceRes = await quickOrderService.getTransportPrice(selectedProduct.id, stockId);
+        if (relRes.data?.success && Array.isArray(relRes.data.data)) {
+          setUomRelationships(relRes.data.data);
+        } else {
+          setUomRelationships([]);
+        }
         if (priceRes.success && priceRes.data.price !== undefined) {
           setLastTransportPrice(Number(priceRes.data.price));
           if (hasTransport) setTransportPrice(Number(priceRes.data.price));
@@ -223,8 +233,15 @@ export default function NewOrderPage() {
       toast.warning(t("errors.minQuantity"));
       return;
     }
-    if (availableStock !== null && Number(quantity) > availableStock) {
-      toast.error(`Cannot add item: Only ${availableStock} ${selectedProduct.uom?.symbol || selectedProduct.uom.symbol} available in stock.`);
+    const effectiveUomId = selectedUomId || selectedProduct.uomId;
+    const baseQtyRequested = toBaseQuantityForValidation(
+      Number(quantity),
+      effectiveUomId,
+      selectedProduct.uomId,
+      uomRelationships,
+    );
+    if (availableStock !== null && baseQtyRequested > availableStock) {
+      toast.error(`Cannot add item: Only ${availableStock} ${selectedProduct.uom?.symbol || selectedProduct.uom.symbol} available in stock (requested ${baseQtyRequested} base units).`);
       return;
     }
     if (unitPrice === "" || Number(unitPrice) < 0) {
@@ -518,12 +535,16 @@ export default function NewOrderPage() {
                       <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-muted-foreground" />
                     )}
                     {selectedProduct && !isProductsLoading && (
-                      <button
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Clear selected product"
                         onClick={() => { setSelectedProduct(null); setProductSearch(""); }}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-destructive transition-all cursor-pointer"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 text-muted-foreground hover:text-destructive"
                       >
                         <X className="w-4 h-4" />
-                      </button>
+                      </Button>
                     )}
                   </div>
 

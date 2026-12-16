@@ -4,6 +4,7 @@ import * as React from "react";
 import { AppLayout } from "@/components/AppLayout";
 import { useAuthStore } from "@/stores/auth.store";
 import { quickOrderService, QuickOrder, QuickOrderFilters } from "@/services/quick-order.service";
+import { parseBulkPushCounts } from "@/lib/order-helpers";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -121,12 +122,12 @@ export default function DashboardPage() {
     },
     onSuccess: (res) => {
       if (res.success) {
-        const { successful, failed } = res.data;
-        if (successful.length > 0) {
-          toast.success(`Successfully pushed ${successful.length} orders to Dealuz!`);
+        const { successCount, failCount } = parseBulkPushCounts(res.data);
+        if (successCount > 0) {
+          toast.success(`Successfully pushed ${successCount} orders to Dealuz!`);
         }
-        if (failed.length > 0) {
-          toast.error(`Failed to push ${failed.length} orders.`);
+        if (failCount > 0) {
+          toast.error(`Failed to push ${failCount} orders.`);
         }
         queryClient.invalidateQueries({ queryKey: ["quickOrders"] });
         setSelectedIds([]);
