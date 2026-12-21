@@ -4,6 +4,7 @@ import * as React from "react";
 import { AppLayout } from "@/components/AppLayout";
 import { useAuthStore } from "@/stores/auth.store";
 import { quickOrderService, QuickOrder, QuickOrderFilters } from "@/services/quick-order.service";
+import { parseBulkPushCounts } from "@/lib/order-helpers";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -121,12 +122,12 @@ export default function DashboardPage() {
     },
     onSuccess: (res) => {
       if (res.success) {
-        const { successful, failed } = res.data;
-        if (successful.length > 0) {
-          toast.success(`Successfully pushed ${successful.length} orders to Dealuz!`);
+        const { successCount, failCount } = parseBulkPushCounts(res.data);
+        if (successCount > 0) {
+          toast.success(`Successfully pushed ${successCount} orders to Dealuz!`);
         }
-        if (failed.length > 0) {
-          toast.error(`Failed to push ${failed.length} orders.`);
+        if (failCount > 0) {
+          toast.error(`Failed to push ${failCount} orders.`);
         }
         queryClient.invalidateQueries({ queryKey: ["quickOrders"] });
         setSelectedIds([]);
@@ -514,11 +515,13 @@ export default function DashboardPage() {
                       ) : (
                         <>
                           <Button
+                            type="button"
                             variant="outline"
                             size="icon"
                             onClick={() => handleDelete(order.id, order.title)}
                             disabled={deleteMutation.isPending}
                             title={t("order.deleteOrder")}
+                            aria-label={t("order.deleteOrder") || "Delete order"}
                             className="hover:bg-destructive/10 hover:text-destructive hover:border-destructive/20"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -527,6 +530,7 @@ export default function DashboardPage() {
                           <Link
                             href={`/orders/${order.id}`}
                             title={t("common.edit")}
+                            aria-label={t("common.edit") || "Edit order"}
                             className={buttonVariants({
                               variant: "outline",
                               size: "icon",

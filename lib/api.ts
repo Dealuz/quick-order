@@ -3,7 +3,7 @@ import {
   clearStoredAuthTokens,
   getStoredAuthTokens,
   setStoredAuthTokens,
-} from "@/lib/auth-tokens";
+} from "./auth-tokens";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 
@@ -20,9 +20,9 @@ interface ExtendedInternalAxiosRequestConfig extends InternalAxiosRequestConfig 
   _skipRefresh?: boolean;
 }
 
-let refreshTokenPromise: Promise<any> | null = null;
+let refreshTokenPromise: Promise<string | null> | null = null;
 
-// Interceptor to handle token refresh on 401/403 (matching ims-client's axios config)
+// Interceptor to handle token refresh on 401 only (never refresh on 403 permission errors)
 api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
@@ -33,19 +33,25 @@ api.interceptors.response.use(
     const shouldSkipRefresh = originalRequest?._skipRefresh || isRefreshEndpoint;
 
     if (shouldSkipRefresh) {
-      if (typeof window !== "undefined" && ((status === 401 || status === 403) || (isRefreshEndpoint && status === 400))) {
+      if (typeof window !== "undefined" && (status === 401 || (isRefreshEndpoint && status === 400))) {
         document.cookie = "AUTH_SESSION_FLAG=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
       }
       return Promise.reject(error);
     }
 
-    if ((status === 401 || status === 403) && originalRequest && !originalRequest._retry) {
+    if (status === 401 && originalRequest && !originalRequest._retry) {
       originalRequest._retry = true;
 
+      const applyTokenAndRetry = (newAccessToken: string | null) => {
+        if (newAccessToken) {
+          originalRequest.headers = originalRequest.headers ?? {};
+          originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+        }
+        return api.request(originalRequest);
+      };
+
       if (refreshTokenPromise) {
-        return refreshTokenPromise.then(() => {
-          return api.request(originalRequest);
-        });
+        return refreshTokenPromise.then((newToken) => applyTokenAndRetry(newToken));
       }
 
       const storedTokens = getStoredAuthTokens();
@@ -72,16 +78,16 @@ api.interceptors.response.use(
         )
         .then((refreshResponse) => {
           const refreshedData = refreshResponse?.data;
-          if (refreshedData?.data?.accessToken && refreshedData?.data?.refreshToken) {
+          const newAccessToken: string | null = refreshedData?.data?.accessToken ?? null;
+          if (newAccessToken && refreshedData?.data?.refreshToken) {
             setStoredAuthTokens({
-              accessToken: refreshedData.data.accessToken,
+              accessToken: newAccessToken,
               refreshToken: refreshedData.data.refreshToken,
             });
           }
-          return api.request(originalRequest);
+          return newAccessToken;
         })
         .catch((err) => {
-          refreshTokenPromise = null;
           if (typeof window !== "undefined") {
             document.cookie = "AUTH_SESSION_FLAG=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
             clearStoredAuthTokens();
@@ -93,7 +99,7 @@ api.interceptors.response.use(
           refreshTokenPromise = null;
         });
 
-      return refreshTokenPromise;
+      return refreshTokenPromise.then((newToken) => applyTokenAndRetry(newToken));
     }
 
     return Promise.reject(error);

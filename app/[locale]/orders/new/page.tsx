@@ -27,9 +27,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import api from "@/lib/api";
+import { toBaseQuantityForValidation, UoMRelationshipLike } from "@/lib/order-helpers";
 
 // Shadcn components
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
@@ -67,6 +69,7 @@ export default function NewOrderPage() {
 
   // Product combobox states
   const [products, setProducts] = React.useState<Product[]>([]);
+  const productMapRef = React.useRef<Map<string, Product>>(new Map());
   const [isProductsLoading, setIsProductsLoading] = React.useState(false);
   const [productSearch, setProductSearch] = React.useState("");
   const [selectedProduct, setSelectedProduct] = React.useState<Product | null>(null);
@@ -88,8 +91,9 @@ export default function NewOrderPage() {
   const [isCheckingStock, setIsCheckingStock] = React.useState(false);
   const [lastTransportPrice, setLastTransportPrice] = React.useState<number>(0);
 
-  // UoMs
+  // UoMs & conversion relationships
   const [uoms, setUoms] = React.useState<any[]>([]);
+  const [uomRelationships, setUomRelationships] = React.useState<UoMRelationshipLike[]>([]);
   const [selectedUomId, setSelectedUomId] = React.useState<string>("");
 
   // Active tab for mobile
@@ -102,6 +106,7 @@ export default function NewOrderPage() {
       setIsProductsLoading(true);
       try {
         const list = await productService.getProductsByStock(selectedStockId, productSearch);
+        list.forEach((p) => productMapRef.current.set(p.id, p));
         setProducts(list);
       } catch (err) {
         // ignore
@@ -154,32 +159,58 @@ export default function NewOrderPage() {
     if (!selectedProduct || !selectedStockId) {
       setAvailableStock(null);
       setLastTransportPrice(0);
+      setUomRelationships([]);
       return;
     }
+    let cancelled = false;
     const checkDetails = async () => {
       setIsCheckingStock(true);
       try {
         const stockId = selectedStockId === "all" ? selectedProduct.stockId : selectedStockId;
-        const stockRes = await quickOrderService.getStockAvailability(selectedProduct.id, stockId);
+        const [stockRes, priceRes, relRes] = await Promise.all([
+          quickOrderService.getStockAvailability(selectedProduct.id, stockId),
+          quickOrderService.getTransportPrice(selectedProduct.id, stockId),
+          api.get(`/unit-of-measure/relationships/${stockId}`).catch(() => ({ data: { success: false, data: [] } })),
+        ]);
+        if (cancelled) return;
         if (stockRes.success) {
           const qty = stockRes.data.available ?? (stockRes.data as any).availableQuantity;
           setAvailableStock(qty !== undefined ? Number(qty) : 0);
         }
-        const priceRes = await quickOrderService.getTransportPrice(selectedProduct.id, stockId);
+        if (relRes.data?.success && Array.isArray(relRes.data.data)) {
+          setUomRelationships(relRes.data.data);
+        } else {
+          setUomRelationships([]);
+        }
         if (priceRes.success && priceRes.data.price !== undefined) {
           setLastTransportPrice(Number(priceRes.data.price));
-          if (hasTransport) setTransportPrice(Number(priceRes.data.price));
         } else {
           setLastTransportPrice(0);
         }
       } catch (err) {
         // ignore
       } finally {
-        setIsCheckingStock(false);
+        if (!cancelled) {
+          setIsCheckingStock(false);
+        }
       }
     };
     checkDetails();
-  }, [selectedProduct, selectedStockId, hasTransport]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProduct, selectedStockId]);
+
+  // Populate or clear transport price when toggled without refetching stock/UoMs
+  React.useEffect(() => {
+    if (!hasTransport) {
+      setTransportPrice("");
+      return;
+    }
+    if (lastTransportPrice > 0) {
+      setTransportPrice((prev) => (prev === "" || prev === 0 ? lastTransportPrice : prev));
+    }
+  }, [hasTransport, lastTransportPrice]);
 
   // Pre-fill price/UoM on product select
   React.useEffect(() => {
@@ -214,6 +245,19 @@ export default function NewOrderPage() {
     return uoms.filter((u) => u.category === selectedProductUom.category && u.status === "ENABLED");
   }, [selectedProductUom, uoms]);
 
+  const requestedBaseQty = React.useMemo(() => {
+    if (!selectedProduct || quantity === "") return 0;
+    return toBaseQuantityForValidation(
+      Number(quantity) || 0,
+      selectedUomId || selectedProduct.uomId,
+      selectedProduct.uomId,
+      uomRelationships,
+    );
+  }, [quantity, selectedUomId, selectedProduct, uomRelationships]);
+
+  const isOverStock =
+    availableStock !== null && quantity !== "" && requestedBaseQty > availableStock;
+
   const handleAddItem = () => {
     if (!selectedProduct) {
       toast.warning("Please select a product");
@@ -223,8 +267,8 @@ export default function NewOrderPage() {
       toast.warning(t("errors.minQuantity"));
       return;
     }
-    if (availableStock !== null && Number(quantity) > availableStock) {
-      toast.error(`Cannot add item: Only ${availableStock} ${selectedProduct.uom?.symbol || selectedProduct.uom.symbol} available in stock.`);
+    if (availableStock !== null && requestedBaseQty > availableStock) {
+      toast.error(`Cannot add item: Only ${availableStock} ${selectedProduct.uom?.symbol || selectedProduct.uom.symbol} available in stock (requested ${requestedBaseQty} ${selectedProduct.uom?.symbol || selectedProduct.uom.symbol}).`);
       return;
     }
     if (unitPrice === "" || Number(unitPrice) < 0) {
@@ -282,10 +326,26 @@ export default function NewOrderPage() {
     setTransportPrice("");
     setAvailableStock(null);
     setLastTransportPrice(0);
+    setUomRelationships([]);
   };
 
-  const handleEditItem = (item: ItemTemp) => {
-    const prod = products.find((p) => p.id === item.productId);
+  const handleEditItem = async (item: ItemTemp) => {
+    let prod: Product | null =
+      products.find((p) => p.id === item.productId) ??
+      productMapRef.current.get(item.productId) ??
+      null;
+
+    if (!prod) {
+      try {
+        prod = await productService.getProductById(item.productId);
+        if (prod) {
+          productMapRef.current.set(prod.id, prod);
+        }
+      } catch {
+        prod = null;
+      }
+    }
+
     if (prod) {
       setSelectedProduct(prod);
       setQuantity(item.quantity);
@@ -383,11 +443,13 @@ export default function NewOrderPage() {
       <div className="space-y-5">
         {/* Header */}
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="icon">
-            <Link href="/dashboard">
-              <ArrowLeft className="w-4 h-4" />
-            </Link>
-          </Button>
+          <Link
+            href="/dashboard"
+            aria-label={t("common.back") || "Back to dashboard"}
+            className={cn(buttonVariants({ variant: "outline", size: "icon" }))}
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </Link>
           <h1 className="text-lg font-extrabold tracking-tight">{t("order.newOrder")}</h1>
         </div>
 
@@ -512,18 +574,22 @@ export default function NewOrderPage() {
                       }}
                       onFocus={() => setProductDropdownOpen(true)}
                       placeholder={t("order.productPlaceholder")}
-                      className="pl-9 pr-9 h-9"
+                      className="pl-9 pr-11 h-9"
                     />
                     {isProductsLoading && (
                       <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-muted-foreground" />
                     )}
                     {selectedProduct && !isProductsLoading && (
-                      <button
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Clear selected product"
                         onClick={() => { setSelectedProduct(null); setProductSearch(""); }}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-destructive transition-all cursor-pointer"
+                        className="absolute right-0 top-1/2 -translate-y-1/2 h-11 w-11 text-muted-foreground hover:text-destructive"
                       >
                         <X className="w-4 h-4" />
-                      </button>
+                      </Button>
                     )}
                   </div>
 
@@ -540,6 +606,7 @@ export default function NewOrderPage() {
                               <li
                                 key={p.id}
                                 onClick={() => {
+                                  productMapRef.current.set(p.id, p);
                                   setSelectedProduct(p);
                                   setProductSearch("");
                                   setProductDropdownOpen(false);
@@ -571,11 +638,11 @@ export default function NewOrderPage() {
                         <span>Checking stock levels...</span>
                       </div>
                     ) : availableStock !== null ? (
-                      quantity !== "" && Number(quantity) > availableStock ? (
+                      isOverStock ? (
                         <div className="text-rose-600 dark:text-rose-400 text-xs font-bold flex items-center gap-1.5 animate-pulse">
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                           <span>
-                            Only {availableStock} {selectedProduct.uom?.symbol || selectedProduct.uom.symbol} available in stock (exceeded by {(Number(quantity) - availableStock).toFixed(2)})
+                            Only {availableStock} {selectedProduct.uom?.symbol || selectedProduct.uom.symbol} available in stock (exceeded by {(requestedBaseQty - availableStock).toFixed(2)} {selectedProduct.uom?.symbol || selectedProduct.uom.symbol})
                           </span>
                         </div>
                       ) : (
@@ -597,7 +664,7 @@ export default function NewOrderPage() {
                       {t("order.quantity")}{" "}
                       {availableStock !== null && (
                         <span className="text-primary normal-case font-extrabold animate-fade-in">
-                          (Avail: {availableStock} {compatibleUoms.find(u => u.id === selectedUomId)?.symbol || selectedProduct?.uom?.symbol})
+                          (Avail: {availableStock} {selectedProduct?.uom?.symbol})
                         </span>
                       )}
                     </Label>
@@ -611,7 +678,7 @@ export default function NewOrderPage() {
                       }}
                       placeholder="0.00"
                       className={`h-9 font-bold transition-all duration-300 ${
-                        availableStock !== null && quantity !== "" && Number(quantity) > availableStock
+                        isOverStock
                           ? "border-rose-500 focus-visible:ring-rose-500/30 text-rose-600 dark:text-rose-400 bg-rose-500/5 focus-visible:border-rose-500/60"
                           : availableStock !== null && quantity !== "" && Number(quantity) > 0
                           ? "border-emerald-500 focus-visible:ring-emerald-500/30 text-emerald-600 dark:text-emerald-400 bg-emerald-500/5 focus-visible:border-emerald-500/60"
@@ -710,7 +777,7 @@ export default function NewOrderPage() {
                 <Button
                   type="button"
                   onClick={handleAddItem}
-                  disabled={availableStock !== null && quantity !== "" && Number(quantity) > availableStock}
+                  disabled={isOverStock}
                   className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-md shadow-emerald-600/15 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Plus className="w-4 h-4" />
@@ -750,19 +817,23 @@ export default function NewOrderPage() {
                               {item.lineTotal.toLocaleString()}
                             </span>
                             <Button
+                              type="button"
                               variant="outline"
                               size="icon-sm"
                               onClick={() => handleEditItem(item)}
                               title={t("common.edit") || "Edit"}
+                              aria-label={t("common.edit") || "Edit"}
                               className="hover:bg-primary/10 hover:text-primary hover:border-primary/20"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </Button>
                             <Button
+                              type="button"
                               variant="outline"
                               size="icon-sm"
                               onClick={() => handleRemoveItem(item.id)}
                               title={t("order.remove")}
+                              aria-label={t("order.remove") || "Remove item"}
                               className="hover:bg-destructive/10 hover:text-destructive hover:border-destructive/20"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

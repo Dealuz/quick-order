@@ -41,8 +41,8 @@ export const productService = {
       params.append("search", search);
       params.append("name", search);
     }
-    // High limit to fetch products for combobox selection
-    params.append("limit", "1000");
+    // Bounded server-side search page size instead of fetching 1000 rows per keystroke
+    params.append("limit", "25");
     params.append("status", "ENABLED");
 
     const response = await api.get(`/products?${params.toString()}`);
@@ -57,5 +57,17 @@ export const productService = {
       }
     }
     return [];
+  },
+
+  async getProductById(id: string): Promise<Product | null> {
+    const response = await api.get(`/products/${id}`);
+    const resData = response.data;
+    if (resData?.success && resData?.data) {
+      return resData.data as Product;
+    }
+    if (resData && typeof resData === "object" && "id" in resData) {
+      return resData as Product;
+    }
+    return null;
   },
 };
