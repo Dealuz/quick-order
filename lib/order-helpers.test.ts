@@ -1,8 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { AxiosError, AxiosHeaders, InternalAxiosRequestConfig } from "axios";
+import axios, { AxiosError, AxiosHeaders, InternalAxiosRequestConfig } from "axios";
 import api from "./api";
-import { setStoredAuthTokens } from "./auth-tokens";
+import { clearLegacyAuthStorage } from "./auth-tokens";
 import { parseBulkPushCounts, toBaseQuantityForValidation } from "./order-helpers";
 
 describe("parseBulkPushCounts", () => {
@@ -100,16 +100,23 @@ describe("api response interceptor 401 vs 403 refresh behavior", () => {
 
   it("does NOT refresh tokens on 403 Forbidden responses", async () => {
     await withMockBrowserStorage(async () => {
-      setStoredAuthTokens({
-        accessToken: "valid-access-token",
-        refreshToken: "valid-refresh-token",
-      });
-
+      const originalAxiosAdapter = axios.defaults.adapter;
       let refreshCalls = 0;
-      api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
-        if (config.url?.includes("/auth/refresh-token")) {
+
+      axios.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+        if (config.url?.includes("/api/auth/refresh")) {
           refreshCalls += 1;
         }
+        return {
+          status: 200,
+          statusText: "OK",
+          headers: new AxiosHeaders(),
+          config,
+          data: { success: true },
+        };
+      };
+
+      api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
         throw new AxiosError(
           "Forbidden",
           "ERR_BAD_REQUEST",
@@ -125,47 +132,51 @@ describe("api response interceptor 401 vs 403 refresh behavior", () => {
         );
       };
 
-      await assert.rejects(
-        () => api.get("/quick-orders/push-bulk"),
-        (err: unknown) => {
-          assert.ok(err instanceof AxiosError);
-          assert.equal(err.response?.status, 403);
-          return true;
-        },
-      );
-      assert.equal(refreshCalls, 0);
+      try {
+        await assert.rejects(
+          () => api.get("/quick-orders/push-bulk"),
+          (err: unknown) => {
+            assert.ok(err instanceof AxiosError);
+            assert.equal(err.response?.status, 403);
+            return true;
+          },
+        );
+        assert.equal(refreshCalls, 0);
+      } finally {
+        axios.defaults.adapter = originalAxiosAdapter;
+      }
     });
   });
 
-  it("refreshes tokens and retries once on 401 Unauthorized responses", async () => {
+  it("refreshes BFF HttpOnly session via /api/auth/refresh and retries once on 401", async () => {
     await withMockBrowserStorage(async () => {
-      setStoredAuthTokens({
-        accessToken: "expired-access-token",
-        refreshToken: "valid-refresh-token",
-      });
+      // Seed legacy localStorage tokens and verify clearLegacyAuthStorage wipes them
+      window.localStorage.setItem(
+        "quick-order-auth-tokens",
+        JSON.stringify({ accessToken: "old", refreshToken: "old-rt" }),
+      );
+      clearLegacyAuthStorage();
+      assert.equal(window.localStorage.getItem("quick-order-auth-tokens"), null);
 
+      const originalAxiosAdapter = axios.defaults.adapter;
       let refreshCalls = 0;
       let orderCalls = 0;
-      let retriedAuthHeader: string | undefined;
 
-      api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
-        if (config.url?.includes("/auth/refresh-token")) {
+      axios.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+        if (config.url?.includes("/api/auth/refresh")) {
           refreshCalls += 1;
           return {
             status: 200,
             statusText: "OK",
             headers: new AxiosHeaders(),
             config,
-            data: {
-              success: true,
-              data: {
-                accessToken: "fresh-access-token",
-                refreshToken: "fresh-refresh-token",
-              },
-            },
+            data: { success: true },
           };
         }
+        throw new Error(`Unexpected axios call: ${config.url}`);
+      };
 
+      api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
         orderCalls += 1;
         if (orderCalls === 1) {
           throw new AxiosError(
@@ -183,7 +194,6 @@ describe("api response interceptor 401 vs 403 refresh behavior", () => {
           );
         }
 
-        retriedAuthHeader = String(config.headers?.Authorization ?? "");
         return {
           status: 200,
           statusText: "OK",
@@ -193,11 +203,14 @@ describe("api response interceptor 401 vs 403 refresh behavior", () => {
         };
       };
 
-      const res = await api.get("/quick-orders");
-      assert.equal(res.status, 200);
-      assert.equal(refreshCalls, 1);
-      assert.equal(orderCalls, 2);
-      assert.equal(retriedAuthHeader, "Bearer fresh-access-token");
+      try {
+        const res = await api.get("/quick-orders");
+        assert.equal(res.status, 200);
+        assert.equal(refreshCalls, 1);
+        assert.equal(orderCalls, 2);
+      } finally {
+        axios.defaults.adapter = originalAxiosAdapter;
+      }
     });
   });
 });
