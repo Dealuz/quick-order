@@ -6,9 +6,11 @@ import {
   buildDealuzAuthorizeUrl,
   generateCodeChallenge,
   generateCodeVerifier,
+  isSafeProxyPathSegments,
   isSafeReturnPath,
   QUICK_ORDER_CLIENT_ID,
   QUICK_ORDER_SCOPES,
+  refreshOAuthTokenSingleFlight,
 } from "./dealuz-oauth";
 
 test("PKCE S256 verifier and RFC 7636 challenge vector match exactly", async () => {
@@ -67,4 +69,40 @@ test("Quick Order Clean Cutover removes password login form and localStorage JWT
   );
   assert.doesNotMatch(storeSrc, /accessToken:/);
   assert.doesNotMatch(storeSrc, /refreshToken:/);
+
+  // Regression: /api/proxy must reject traversal and never race independent /oauth/token refreshes
+  const proxySrc = fs.readFileSync(
+    path.join(root, "app/api/proxy/[...path]/route.ts"),
+    "utf8"
+  );
+  assert.match(proxySrc, /isSafeProxyPathSegments/);
+  assert.doesNotMatch(proxySrc, /grant_type|refreshOAuthToken/);
+  assert.equal(isSafeProxyPathSegments(["products", "123"]), true);
+  assert.equal(isSafeProxyPathSegments(["..", "admin"]), false);
+  assert.equal(isSafeProxyPathSegments(["products", "a..b"]), false);
+});
+
+test("refreshOAuthTokenSingleFlight deduplicates concurrent rotating-token refreshes", async () => {
+  let fetchCalls = 0;
+  const mockFetch: typeof fetch = (async () => {
+    fetchCalls += 1;
+    await new Promise((r) => setTimeout(r, 15));
+    return {
+      ok: true,
+      json: async () => ({
+        data: { access_token: "new-at", refresh_token: "new-rt", expires_in: 900 },
+      }),
+    } as Response;
+  }) as typeof fetch;
+
+  const [r1, r2, r3] = await Promise.all([
+    refreshOAuthTokenSingleFlight("same-rt", mockFetch),
+    refreshOAuthTokenSingleFlight("same-rt", mockFetch),
+    refreshOAuthTokenSingleFlight("same-rt", mockFetch),
+  ]);
+
+  assert.equal(fetchCalls, 1);
+  assert.equal(r1?.access_token, "new-at");
+  assert.equal(r2?.refresh_token, "new-rt");
+  assert.equal(r3?.access_token, "new-at");
 });

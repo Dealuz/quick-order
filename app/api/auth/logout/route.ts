@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  clearBffAuthCookies,
   DEALUZ_BFF_COOKIES,
   getApiBaseUrl,
-  getExpiredCookieOptions,
   QUICK_ORDER_CLIENT_ID,
 } from "@/lib/dealuz-oauth";
 
@@ -26,9 +26,6 @@ export async function POST(request: NextRequest) {
   }
 
   const res = NextResponse.json({ success: true });
-  res.cookies.set(DEALUZ_BFF_COOKIES.ACCESS_TOKEN, "", getExpiredCookieOptions());
-  res.cookies.set(DEALUZ_BFF_COOKIES.REFRESH_TOKEN, "", getExpiredCookieOptions());
-  res.cookies.set(DEALUZ_BFF_COOKIES.WORKSPACE_ID, "", getExpiredCookieOptions());
-  res.cookies.set(DEALUZ_BFF_COOKIES.SESSION_FLAG, "", getExpiredCookieOptions(false));
+  clearBffAuthCookies(res);
   return res;
 }

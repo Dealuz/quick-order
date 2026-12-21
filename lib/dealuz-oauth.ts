@@ -82,6 +82,26 @@ export function isSafeReturnPath(path: string | null | undefined): string {
   return path;
 }
 
+export function isSafeProxyPathSegments(segments: string[] | undefined): boolean {
+  if (!segments || segments.length === 0) return false;
+  for (const raw of segments) {
+    const seg = raw.trim();
+    if (
+      !seg ||
+      seg === "." ||
+      seg === ".." ||
+      seg.includes("..") ||
+      seg.includes("\\") ||
+      seg.includes("://") ||
+      seg.includes("?") ||
+      seg.includes("#")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function getHttpOnlyCookieOptions(maxAgeSeconds: number) {
   return {
     httpOnly: true,
@@ -100,6 +120,104 @@ export function getExpiredCookieOptions(httpOnly = true) {
     path: "/",
     maxAge: 0,
   };
+}
+
+export interface BffTokenPayload {
+  access_token: string;
+  refresh_token: string;
+  expires_in?: number;
+  workspace_id?: string | null;
+}
+
+interface CookieSetterResponse {
+  cookies: {
+    set: (name: string, value: string, options: Record<string, unknown>) => void;
+  };
+}
+
+export function applyBffTokenCookies(
+  response: CookieSetterResponse,
+  tokenData: BffTokenPayload
+): void {
+  const accessMaxAge = Number(tokenData.expires_in) || 900;
+  const refreshMaxAge = 30 * 24 * 60 * 60;
+  response.cookies.set(
+    DEALUZ_BFF_COOKIES.ACCESS_TOKEN,
+    tokenData.access_token,
+    getHttpOnlyCookieOptions(accessMaxAge)
+  );
+  response.cookies.set(
+    DEALUZ_BFF_COOKIES.REFRESH_TOKEN,
+    tokenData.refresh_token,
+    getHttpOnlyCookieOptions(refreshMaxAge)
+  );
+  if (tokenData.workspace_id) {
+    response.cookies.set(
+      DEALUZ_BFF_COOKIES.WORKSPACE_ID,
+      String(tokenData.workspace_id),
+      getHttpOnlyCookieOptions(refreshMaxAge)
+    );
+  }
+  response.cookies.set(DEALUZ_BFF_COOKIES.SESSION_FLAG, "true", {
+    httpOnly: false,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: refreshMaxAge,
+  });
+}
+
+export function clearBffAuthCookies(response: CookieSetterResponse): void {
+  response.cookies.set(DEALUZ_BFF_COOKIES.ACCESS_TOKEN, "", getExpiredCookieOptions());
+  response.cookies.set(DEALUZ_BFF_COOKIES.REFRESH_TOKEN, "", getExpiredCookieOptions());
+  response.cookies.set(DEALUZ_BFF_COOKIES.WORKSPACE_ID, "", getExpiredCookieOptions());
+  response.cookies.set(DEALUZ_BFF_COOKIES.SESSION_FLAG, "", getExpiredCookieOptions(false));
+}
+
+/**
+ * Server-side single-flight deduplicator for rotating refresh tokens:
+ * Prevents concurrent BFF refresh calls with the same refresh token from
+ * double-spending a rotated token and triggering reuse family revocation.
+ */
+const inflightRefreshMap = new Map<string, Promise<BffTokenPayload | null>>();
+
+export function refreshOAuthTokenSingleFlight(
+  refreshToken: string,
+  fetcher: typeof fetch = globalThis.fetch
+): Promise<BffTokenPayload | null> {
+  const existing = inflightRefreshMap.get(refreshToken);
+  if (existing) {
+    return existing;
+  }
+
+  const promise = (async (): Promise<BffTokenPayload | null> => {
+    const res = await fetcher(`${getApiBaseUrl()}/oauth/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        grant_type: "refresh_token",
+        client_id: QUICK_ORDER_CLIENT_ID,
+        refresh_token: refreshToken,
+      }),
+      cache: "no-store",
+    });
+
+    if (!res.ok) {
+      return null;
+    }
+
+    const json = (await res.json()) as any;
+    const td = json?.data ?? json;
+    if (!td?.access_token || !td?.refresh_token) {
+      return null;
+    }
+    return td as BffTokenPayload;
+  })().finally(() => {
+    inflightRefreshMap.delete(refreshToken);
+  });
+
+  inflightRefreshMap.set(refreshToken, promise);
+  return promise;
 }
 
 export function buildDealuzAuthorizeUrl(params: {
