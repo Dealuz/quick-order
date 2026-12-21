@@ -36,7 +36,8 @@ import api from "@/lib/api";
 import { buildReceiptHtml } from "@/lib/receipt-html";
 
 // Shadcn components
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
@@ -492,9 +493,12 @@ export default function OrderDetailPage() {
           <CardContent className="h-96 flex flex-col items-center justify-center gap-3 text-center p-6 px-5">
             <AlertTriangle className="w-10 h-10 text-destructive mb-1 stroke-[1.5]" />
             <h2 className="text-base font-bold text-foreground">{t("errors.notFound")}</h2>
-            <Button variant="outline" size="sm">
-              <Link href="/dashboard">{t("common.back")}</Link>
-            </Button>
+            <Link
+              href="/dashboard"
+              className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+            >
+              {t("common.back")}
+            </Link>
           </CardContent>
         </Card>
       </AppLayout>
@@ -507,11 +511,13 @@ export default function OrderDetailPage() {
         {/* Top Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="icon">
-              <Link href="/dashboard">
-                <ArrowLeft className="w-4 h-4" />
-              </Link>
-            </Button>
+            <Link
+              href="/dashboard"
+              aria-label={t("common.back") || "Back to dashboard"}
+              className={cn(buttonVariants({ variant: "outline", size: "icon" }))}
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </Link>
             <div>
               <h1 className="text-lg font-extrabold tracking-tight">{t("order.viewOrder")}</h1>
               <span className="text-[10px] text-muted-foreground font-bold">
@@ -749,18 +755,22 @@ export default function OrderDetailPage() {
                         }}
                         onFocus={() => setProductDropdownOpen(true)}
                         placeholder={t("order.productPlaceholder")}
-                        className="pl-9 pr-9 h-9"
+                        className="pl-9 pr-11 h-9"
                       />
                       {isProductsLoading && (
                         <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-muted-foreground" />
                       )}
                       {selectedProduct && !isProductsLoading && (
-                        <button
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Clear selected product"
                           onClick={() => { setSelectedProduct(null); setProductSearch(""); }}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-destructive transition-all cursor-pointer"
+                          className="absolute right-0 top-1/2 -translate-y-1/2 h-11 w-11 text-muted-foreground hover:text-destructive"
                         >
                           <X className="w-4 h-4" />
-                        </button>
+                        </Button>
                       )}
                     </div>
 
@@ -1040,19 +1050,23 @@ export default function OrderDetailPage() {
                           {!isPushed && (
                             <>
                               <Button
+                                type="button"
                                 variant="outline"
                                 size="icon-sm"
                                 onClick={() => handleEditItem(item)}
                                 title={t("common.edit") || "Edit"}
+                                aria-label={t("common.edit") || "Edit"}
                                 className="hover:bg-primary/10 hover:text-primary hover:border-primary/20"
                               >
                                 <Pencil className="w-3.5 h-3.5" />
                               </Button>
                               <Button
+                                type="button"
                                 variant="outline"
                                 size="icon-sm"
                                 onClick={() => handleRemoveItem(item.id)}
                                 title={t("order.remove")}
+                                aria-label={t("order.remove") || "Remove item"}
                                 className="hover:bg-destructive/10 hover:text-destructive hover:border-destructive/20"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
