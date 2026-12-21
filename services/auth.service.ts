@@ -1,23 +1,30 @@
-import api from "@/lib/api";
+import axios from "axios";
 
-export interface LoginDto {
+export interface OAuthUserInfoPayload {
+  id: string;
   email: string;
-  password: string;
+  fullName: string;
+  role: "ADMIN" | "STOCK_OWNER" | "STOCK_MANAGER";
+  status: string;
+  workspace: {
+    id: string;
+    name: string;
+    defaultCurrency: string;
+    defaultLocale: string;
+  } | null;
+  workspaceSettings: Record<string, unknown> | null;
+  effectivePermissions: string[];
+  scopes: string[];
 }
 
 export const authService = {
-  async login(dto: LoginDto) {
-    const response = await api.post("/auth/login", dto);
+  async logout(): Promise<{ success: boolean }> {
+    const response = await axios.post("/api/auth/logout", {}, { withCredentials: true });
     return response.data;
   },
 
-  async logout() {
-    const response = await api.post("/auth/logout");
-    return response.data;
-  },
-
-  async getProfile() {
-    const response = await api.get("/auth/profile");
+  async getProfile(): Promise<{ success: boolean; data?: OAuthUserInfoPayload }> {
+    const response = await axios.get("/api/auth/me", { withCredentials: true });
     return response.data;
   },
 };

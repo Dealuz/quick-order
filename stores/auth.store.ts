@@ -1,11 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { StateCreator } from "zustand";
-import { authService, LoginDto } from "@/services/auth.service";
-import {
-  clearStoredAuthTokens,
-  setStoredAuthTokens,
-} from "@/lib/auth-tokens";
+import { authService, type OAuthUserInfoPayload } from "@/services/auth.service";
+import { clearLegacyAuthStorage } from "@/lib/auth-tokens";
 
 export interface User {
   id: string;
@@ -13,6 +10,10 @@ export interface User {
   fullName: string;
   role: "ADMIN" | "STOCK_OWNER" | "STOCK_MANAGER";
   status: string;
+  workspace?: OAuthUserInfoPayload["workspace"];
+  workspaceSettings?: OAuthUserInfoPayload["workspaceSettings"];
+  effectivePermissions?: string[];
+  scopes?: string[];
 }
 
 interface AuthState {
@@ -20,108 +21,80 @@ interface AuthState {
   selectedStockId: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  accessToken: string | null;
-  refreshToken: string | null;
-  login: (dto: LoginDto) => Promise<{ success: boolean; message?: string }>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<User | null>;
   setSelectedStockId: (stockId: string | null) => void;
 }
 
 const authStoreCreator: StateCreator<AuthState> = (set) => ({
+  user: null,
+  selectedStockId: null,
+  isAuthenticated: false,
+  isLoading: false,
+
+  logout: async () => {
+    try {
+      await authService.logout();
+    } catch {
+      // ignore network error; cookies are cleared server-side and client-side
+    }
+    clearLegacyAuthStorage();
+    if (typeof document !== "undefined") {
+      document.cookie =
+        "AUTH_SESSION_FLAG=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+    }
+    set({
       user: null,
       selectedStockId: null,
       isAuthenticated: false,
-      isLoading: false,
-      accessToken: null,
-      refreshToken: null,
-
-      login: async (dto) => {
-        set({ isLoading: true });
-        try {
-          const res = await authService.login(dto);
-          if (res.success && res.data?.user) {
-            // Set session flag cookie (browser-accessible check for middleware)
-            document.cookie = "AUTH_SESSION_FLAG=true; path=/; max-age=86400";
-            const accessToken = res.data.accessToken ?? null;
-            const refreshToken = res.data.refreshToken ?? null;
-            if (accessToken && refreshToken) {
-              setStoredAuthTokens({ accessToken, refreshToken });
-            }
-            set({
-              user: res.data.user,
-              isAuthenticated: true,
-              accessToken,
-              refreshToken,
-              isLoading: false,
-            });
-            return { success: true };
-          }
-          set({ isLoading: false });
-          return { success: false, message: res.message || "Login failed" };
-        } catch (err: any) {
-          set({ isLoading: false });
-          return {
-            success: false,
-            message: err.response?.data?.message || "Invalid credentials",
-          };
-        }
-      },
-
-      logout: async () => {
-        try {
-          await authService.logout();
-        } catch (e) {
-          // ignore
-        }
-        // Clear flag cookie
-        document.cookie =
-          "AUTH_SESSION_FLAG=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
-        clearStoredAuthTokens();
-        set({
-          user: null,
-          selectedStockId: null,
-          isAuthenticated: false,
-          accessToken: null,
-          refreshToken: null,
-        });
-        if (typeof window !== "undefined") {
-          window.location.href = "/login";
-        }
-      },
-
-      checkAuth: async () => {
-        try {
-          const res = await authService.getProfile();
-          if (res.success && res.data) {
-            set({
-              user: res.data,
-              isAuthenticated: true,
-            });
-            return res.data;
-          }
-          return null;
-        } catch {
-          set({
-            user: null,
-            isAuthenticated: false,
-          });
-          return null;
-        }
-      },
-
-      setSelectedStockId: (stockId) => set({ selectedStockId: stockId }),
     });
+    if (typeof window !== "undefined") {
+      window.location.href = "/login";
+    }
+  },
+
+  checkAuth: async () => {
+    clearLegacyAuthStorage();
+    try {
+      const res = await authService.getProfile();
+      if (res.success && res.data) {
+        const user: User = {
+          id: res.data.id,
+          email: res.data.email,
+          fullName: res.data.fullName,
+          role: res.data.role,
+          status: res.data.status,
+          workspace: res.data.workspace,
+          workspaceSettings: res.data.workspaceSettings,
+          effectivePermissions: res.data.effectivePermissions,
+          scopes: res.data.scopes,
+        };
+        set({
+          user,
+          isAuthenticated: true,
+        });
+        return user;
+      }
+      set({ user: null, isAuthenticated: false });
+      return null;
+    } catch {
+      set({
+        user: null,
+        isAuthenticated: false,
+      });
+      return null;
+    }
+  },
+
+  setSelectedStockId: (stockId) => set({ selectedStockId: stockId }),
+});
 
 export const useAuthStore = create<AuthState>()(
   persist(authStoreCreator as any, {
-      name: "quick-order-auth-storage",
-      partialize: (state) => ({
-        user: state.user,
-        selectedStockId: state.selectedStockId,
-        isAuthenticated: state.isAuthenticated,
-        accessToken: state.accessToken,
-        refreshToken: state.refreshToken,
-      }),
-    }) as StateCreator<AuthState>
+    name: "quick-order-preferences",
+    // Clean Cutover: NEVER persist tokens in localStorage — only UI preference (selectedStockId)
+    partialize: (state) => ({
+      selectedStockId: state.selectedStockId,
+    }),
+  }) as StateCreator<AuthState>
 );
