@@ -3,7 +3,7 @@ import {
   clearStoredAuthTokens,
   getStoredAuthTokens,
   setStoredAuthTokens,
-} from "@/lib/auth-tokens";
+} from "./auth-tokens";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 

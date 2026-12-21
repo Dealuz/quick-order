@@ -80,6 +80,7 @@ export default function OrderDetailPage() {
 
   // Product form states
   const [products, setProducts] = React.useState<Product[]>([]);
+  const productMapRef = React.useRef<Map<string, Product>>(new Map());
   const [isProductsLoading, setIsProductsLoading] = React.useState(false);
   const [productSearch, setProductSearch] = React.useState("");
   const [selectedProduct, setSelectedProduct] = React.useState<Product | null>(null);
@@ -185,6 +186,7 @@ export default function OrderDetailPage() {
       setIsProductsLoading(true);
       try {
         const list = await productService.getProductsByStock(selectedStockId, productSearch);
+        list.forEach((p) => productMapRef.current.set(p.id, p));
         setProducts(list);
       } catch (err) {
         // ignore
@@ -329,8 +331,23 @@ export default function OrderDetailPage() {
     setLastTransportPrice(0);
   };
 
-  const handleEditItem = (item: ItemTemp) => {
-    const prod = products.find((p) => p.id === item.productId);
+  const handleEditItem = async (item: ItemTemp) => {
+    let prod: Product | null =
+      products.find((p) => p.id === item.productId) ??
+      productMapRef.current.get(item.productId) ??
+      null;
+
+    if (!prod) {
+      try {
+        prod = await productService.getProductById(item.productId);
+        if (prod) {
+          productMapRef.current.set(prod.id, prod);
+        }
+      } catch {
+        prod = null;
+      }
+    }
+
     if (prod) {
       setSelectedProduct(prod);
       setQuantity(item.quantity);
@@ -877,6 +894,7 @@ export default function OrderDetailPage() {
                               <li
                                 key={p.id}
                                 onClick={() => {
+                                  productMapRef.current.set(p.id, p);
                                   setSelectedProduct(p);
                                   setProductSearch("");
                                   setProductDropdownOpen(false);

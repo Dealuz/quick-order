@@ -10,6 +10,8 @@
     "rootDir": "."
   },
   "include": [
+    "lib/api.ts",
+    "lib/auth-tokens.ts",
     "lib/order-helpers.ts",
     "lib/order-helpers.test.ts"
   ]

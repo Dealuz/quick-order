@@ -1,5 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { AxiosError, AxiosHeaders, InternalAxiosRequestConfig } from "axios";
+import api from "./api";
+import { setStoredAuthTokens } from "./auth-tokens";
 import { parseBulkPushCounts, toBaseQuantityForValidation } from "./order-helpers";
 
 describe("parseBulkPushCounts", () => {
@@ -38,8 +41,163 @@ describe("toBaseQuantityForValidation", () => {
     assert.equal(toBaseQuantityForValidation(500, "g", "kg", rels), 0.5);
   });
 
+  it("validates sub-unit requests against base stock (500 g vs 10 kg available is valid)", () => {
+    const availableStockKg = 10;
+    const requestedBaseQty = toBaseQuantityForValidation(500, "g", "kg", rels);
+    assert.equal(requestedBaseQty, 0.5);
+    assert.equal(requestedBaseQty > availableStockKg, false);
+  });
+
+  it("rejects super-unit requests exceeding base stock (2 ctn = 48 pc vs 10 pc available is invalid)", () => {
+    const availableStockPc = 10;
+    const requestedBaseQty = toBaseQuantityForValidation(2, "ctn", "pc", rels);
+    assert.equal(requestedBaseQty, 48);
+    assert.equal(requestedBaseQty > availableStockPc, true);
+    assert.equal(requestedBaseQty - availableStockPc, 38);
+  });
+
   it("returns quantity unchanged when same unit or no relationship configured", () => {
     assert.equal(toBaseQuantityForValidation(5, "pc", "pc", rels), 5);
     assert.equal(toBaseQuantityForValidation(3, "box", "pc", rels), 3);
+  });
+});
+
+describe("api response interceptor 401 vs 403 refresh behavior", () => {
+  function withMockBrowserStorage(fn: () => Promise<void>) {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevDocument = (globalThis as { document?: unknown }).document;
+    const originalAdapter = api.defaults.adapter;
+
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          store.set(key, value);
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+      },
+      location: { href: "" },
+    };
+    (globalThis as { document?: unknown }).document = { cookie: "" };
+
+    return fn().finally(() => {
+      api.defaults.adapter = originalAdapter;
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+      if (prevDocument === undefined) {
+        delete (globalThis as { document?: unknown }).document;
+      } else {
+        (globalThis as { document?: unknown }).document = prevDocument;
+      }
+    });
+  }
+
+  it("does NOT refresh tokens on 403 Forbidden responses", async () => {
+    await withMockBrowserStorage(async () => {
+      setStoredAuthTokens({
+        accessToken: "valid-access-token",
+        refreshToken: "valid-refresh-token",
+      });
+
+      let refreshCalls = 0;
+      api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+        if (config.url?.includes("/auth/refresh-token")) {
+          refreshCalls += 1;
+        }
+        throw new AxiosError(
+          "Forbidden",
+          "ERR_BAD_REQUEST",
+          config,
+          undefined,
+          {
+            status: 403,
+            statusText: "Forbidden",
+            headers: new AxiosHeaders(),
+            config,
+            data: { message: "Insufficient permissions" },
+          },
+        );
+      };
+
+      await assert.rejects(
+        () => api.get("/quick-orders/push-bulk"),
+        (err: unknown) => {
+          assert.ok(err instanceof AxiosError);
+          assert.equal(err.response?.status, 403);
+          return true;
+        },
+      );
+      assert.equal(refreshCalls, 0);
+    });
+  });
+
+  it("refreshes tokens and retries once on 401 Unauthorized responses", async () => {
+    await withMockBrowserStorage(async () => {
+      setStoredAuthTokens({
+        accessToken: "expired-access-token",
+        refreshToken: "valid-refresh-token",
+      });
+
+      let refreshCalls = 0;
+      let orderCalls = 0;
+      let retriedAuthHeader: string | undefined;
+
+      api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+        if (config.url?.includes("/auth/refresh-token")) {
+          refreshCalls += 1;
+          return {
+            status: 200,
+            statusText: "OK",
+            headers: new AxiosHeaders(),
+            config,
+            data: {
+              success: true,
+              data: {
+                accessToken: "fresh-access-token",
+                refreshToken: "fresh-refresh-token",
+              },
+            },
+          };
+        }
+
+        orderCalls += 1;
+        if (orderCalls === 1) {
+          throw new AxiosError(
+            "Unauthorized",
+            "ERR_BAD_REQUEST",
+            config,
+            undefined,
+            {
+              status: 401,
+              statusText: "Unauthorized",
+              headers: new AxiosHeaders(),
+              config,
+              data: { message: "Token expired" },
+            },
+          );
+        }
+
+        retriedAuthHeader = String(config.headers?.Authorization ?? "");
+        return {
+          status: 200,
+          statusText: "OK",
+          headers: new AxiosHeaders(),
+          config,
+          data: { success: true, data: [] },
+        };
+      };
+
+      const res = await api.get("/quick-orders");
+      assert.equal(res.status, 200);
+      assert.equal(refreshCalls, 1);
+      assert.equal(orderCalls, 2);
+      assert.equal(retriedAuthHeader, "Bearer fresh-access-token");
+    });
   });
 });

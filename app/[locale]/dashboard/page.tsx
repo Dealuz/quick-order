@@ -515,11 +515,13 @@ export default function DashboardPage() {
                       ) : (
                         <>
                           <Button
+                            type="button"
                             variant="outline"
                             size="icon"
                             onClick={() => handleDelete(order.id, order.title)}
                             disabled={deleteMutation.isPending}
                             title={t("order.deleteOrder")}
+                            aria-label={t("order.deleteOrder") || "Delete order"}
                             className="hover:bg-destructive/10 hover:text-destructive hover:border-destructive/20"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -528,6 +530,7 @@ export default function DashboardPage() {
                           <Link
                             href={`/orders/${order.id}`}
                             title={t("common.edit")}
+                            aria-label={t("common.edit") || "Edit order"}
                             className={buttonVariants({
                               variant: "outline",
                               size: "icon",

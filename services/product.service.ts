@@ -58,4 +58,16 @@ export const productService = {
     }
     return [];
   },
+
+  async getProductById(id: string): Promise<Product | null> {
+    const response = await api.get(`/products/${id}`);
+    const resData = response.data;
+    if (resData?.success && resData?.data) {
+      return resData.data as Product;
+    }
+    if (resData && typeof resData === "object" && "id" in resData) {
+      return resData as Product;
+    }
+    return null;
+  },
 };
