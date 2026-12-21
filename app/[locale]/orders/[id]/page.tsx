@@ -33,9 +33,11 @@ import {
 import dayjs from "dayjs";
 import Link from "next/link";
 import api from "@/lib/api";
+import { buildReceiptHtml } from "@/lib/receipt-html";
 
 // Shadcn components
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
@@ -444,123 +446,22 @@ export default function OrderDetailPage() {
       return;
     }
 
-    const itemsHtml = items.map((item) => `
-      <tr style="border-bottom: 1px solid #e2e8f0; font-size: 11px;">
-        <td style="padding: 6px 4px; text-align: left; font-weight: 500;">${item.productName}</td>
-        <td style="padding: 6px 4px; text-align: center;">${item.quantity} ${item.uomSymbol}</td>
-        <td style="padding: 6px 4px; text-align: right; font-weight: bold;">${item.lineTotal.toLocaleString()} RWF</td>
-      </tr>
-    `).join("");
+    const receiptHtml = buildReceiptHtml({
+      docTitle,
+      customerTitle: order.title,
+      formattedDate,
+      items: items.map((item) => ({
+        productName: item.productName,
+        quantity: item.quantity,
+        uomSymbol: item.uomSymbol,
+        lineTotal: item.lineTotal,
+      })),
+      subtotal: totals.subtotal,
+      transportTotal: totals.transportTotal,
+      totalAmount: totals.totalAmount,
+    });
 
-    printWindow.document.write(`
-      <html>
-        <head>
-          <title>${docTitle}</title>
-          <style>
-            @media print {
-              body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            }
-            body {
-              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-              color: #1e293b;
-              margin: 0;
-              padding: 20px;
-              line-height: 1.4;
-            }
-            .header {
-              border-bottom: 2px solid #0f172a;
-              padding-bottom: 12px;
-              margin-bottom: 15px;
-            }
-            .brand {
-              font-size: 20px;
-              font-weight: 900;
-              text-transform: uppercase;
-              letter-spacing: 1px;
-              color: #0f172a;
-            }
-            .title-info {
-              display: flex;
-              justify-content: space-between;
-              align-items: flex-end;
-              margin-top: 8px;
-            }
-            .customer { font-size: 13px; font-weight: 700; }
-            .date { font-size: 11px; color: #64748b; font-weight: 500; }
-            .order-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
-            .order-table th {
-              background-color: #f8fafc;
-              border-bottom: 2px solid #cbd5e1;
-              color: #475569;
-              font-size: 10px;
-              font-weight: 800;
-              text-transform: uppercase;
-              padding: 6px 4px;
-              letter-spacing: 0.5px;
-            }
-            .totals-container {
-              display: flex;
-              justify-content: flex-end;
-              margin-top: 15px;
-              border-top: 2px solid #cbd5e1;
-              padding-top: 10px;
-            }
-            .totals-table { width: 250px; font-size: 12px; border-collapse: collapse; }
-            .totals-table td { padding: 4px 0; }
-            .totals-table tr.grand-total {
-              font-size: 14px;
-              font-weight: 900;
-              border-top: 1px solid #0f172a;
-            }
-          </style>
-        </head>
-        <body>
-          <div class="header">
-            <div class="brand">DEALUZ POS</div>
-            <div class="title-info">
-              <div class="customer">Customer: ${order.title}</div>
-              <div class="date">Date: ${formattedDate}</div>
-            </div>
-          </div>
-          <table class="order-table">
-            <thead>
-              <tr>
-                <th style="text-align: left; width: 60%;">Product Name</th>
-                <th style="text-align: center; width: 20%;">Qty</th>
-                <th style="text-align: right; width: 20%;">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${itemsHtml}
-            </tbody>
-          </table>
-          <div class="totals-container">
-            <table class="totals-table">
-              <tr>
-                <td style="color: #64748b;">Subtotal:</td>
-                <td style="text-align: right; font-weight: bold;">${totals.subtotal.toLocaleString()} RWF</td>
-              </tr>
-              ${totals.transportTotal > 0 ? `
-              <tr>
-                <td style="color: #64748b;">Transport Total:</td>
-                <td style="text-align: right; font-weight: bold; color: #3b82f6;">+${totals.transportTotal.toLocaleString()} RWF</td>
-              </tr>
-              ` : ""}
-              <tr class="grand-total">
-                <td style="padding-top: 8px;">Grand Total:</td>
-                <td style="text-align: right; padding-top: 8px; color: #0f172a;">${totals.totalAmount.toLocaleString()} RWF</td>
-              </tr>
-            </table>
-          </div>
-          <script>
-            window.onload = function() {
-              window.print();
-              setTimeout(function() { window.close(); }, 500);
-            };
-          </script>
-        </body>
-      </html>
-    `);
+    printWindow.document.write(receiptHtml);
     printWindow.document.close();
   };
 
@@ -592,9 +493,12 @@ export default function OrderDetailPage() {
           <CardContent className="h-96 flex flex-col items-center justify-center gap-3 text-center p-6 px-5">
             <AlertTriangle className="w-10 h-10 text-destructive mb-1 stroke-[1.5]" />
             <h2 className="text-base font-bold text-foreground">{t("errors.notFound")}</h2>
-            <Button variant="outline" size="sm">
-              <Link href="/dashboard">{t("common.back")}</Link>
-            </Button>
+            <Link
+              href="/dashboard"
+              className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+            >
+              {t("common.back")}
+            </Link>
           </CardContent>
         </Card>
       </AppLayout>
@@ -607,11 +511,13 @@ export default function OrderDetailPage() {
         {/* Top Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="icon">
-              <Link href="/dashboard">
-                <ArrowLeft className="w-4 h-4" />
-              </Link>
-            </Button>
+            <Link
+              href="/dashboard"
+              aria-label={t("common.back") || "Back to dashboard"}
+              className={cn(buttonVariants({ variant: "outline", size: "icon" }))}
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </Link>
             <div>
               <h1 className="text-lg font-extrabold tracking-tight">{t("order.viewOrder")}</h1>
               <span className="text-[10px] text-muted-foreground font-bold">
@@ -849,18 +755,22 @@ export default function OrderDetailPage() {
                         }}
                         onFocus={() => setProductDropdownOpen(true)}
                         placeholder={t("order.productPlaceholder")}
-                        className="pl-9 pr-9 h-9"
+                        className="pl-9 pr-11 h-9"
                       />
                       {isProductsLoading && (
                         <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-muted-foreground" />
                       )}
                       {selectedProduct && !isProductsLoading && (
-                        <button
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Clear selected product"
                           onClick={() => { setSelectedProduct(null); setProductSearch(""); }}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-destructive transition-all cursor-pointer"
+                          className="absolute right-0 top-1/2 -translate-y-1/2 h-11 w-11 text-muted-foreground hover:text-destructive"
                         >
                           <X className="w-4 h-4" />
-                        </button>
+                        </Button>
                       )}
                     </div>
 
@@ -1140,19 +1050,23 @@ export default function OrderDetailPage() {
                           {!isPushed && (
                             <>
                               <Button
+                                type="button"
                                 variant="outline"
                                 size="icon-sm"
                                 onClick={() => handleEditItem(item)}
                                 title={t("common.edit") || "Edit"}
+                                aria-label={t("common.edit") || "Edit"}
                                 className="hover:bg-primary/10 hover:text-primary hover:border-primary/20"
                               >
                                 <Pencil className="w-3.5 h-3.5" />
                               </Button>
                               <Button
+                                type="button"
                                 variant="outline"
                                 size="icon-sm"
                                 onClick={() => handleRemoveItem(item.id)}
                                 title={t("order.remove")}
+                                aria-label={t("order.remove") || "Remove item"}
                                 className="hover:bg-destructive/10 hover:text-destructive hover:border-destructive/20"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
