@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "type-check": "tsc --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test .test-dist/lib/receipt-html.test.js"
+    "test": "tsc -p tsconfig.test.json && tsc -p tsconfig.doc03-test.json && node --test .test-dist/lib/receipt-html.test.js .test-dist/lib/order-helpers.test.js"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",
