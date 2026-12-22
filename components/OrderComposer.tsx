@@ -194,10 +194,13 @@ export function OrderComposer({ existingOrder }: OrderComposerProps) {
       const qty = Number(it.quantity) || 0;
       const weightKg = Number(it.weightKg) || 0;
       const prodUnitKg = Number(it.product?.unitWeightKg) || 0;
+      const explicitMult = Number((it as any).multiplierToBase);
       const inferredMult =
-        prodUnitKg > 0 && qty > 0 && weightKg > 0
-          ? Math.round((weightKg / (qty * prodUnitKg)) * 10000) / 10000
-          : 1;
+        Number.isFinite(explicitMult) && explicitMult > 0
+          ? explicitMult
+          : prodUnitKg > 0 && qty > 0 && weightKg > 0
+            ? Math.round((weightKg / (qty * prodUnitKg)) * 10000) / 10000
+            : 1;
       return {
         id: it.id,
         productId: it.productId,
@@ -229,8 +232,24 @@ export function OrderComposer({ existingOrder }: OrderComposerProps) {
       ? String(wsSettings.defaultTransportRatePerTon)
       : "";
   });
-  const [useTransportOverride, setUseTransportOverride] = React.useState(false);
-  const [transportOverride, setTransportOverride] = React.useState<string>("");
+  const [useTransportOverride, setUseTransportOverride] = React.useState<boolean>(() => {
+    if (!existingOrder) return false;
+    const savedTransport = Number(existingOrder.transportTotal) || 0;
+    if (savedTransport <= 0) return false;
+    const mode = existingOrder.transportPricingMode ?? wsSettings.transportPricingMode;
+    if (mode === "PER_TON") {
+      const rate = Number(existingOrder.transportRatePerTon) || 0;
+      const expected = Math.round(((Number(existingOrder.totalWeightKg) || 0) / 1000) * rate * 100) / 100;
+      return Math.abs(savedTransport - expected) > 0.01;
+    }
+    return false;
+  });
+  const [transportOverride, setTransportOverride] = React.useState<string>(() => {
+    if (!existingOrder) return "";
+    return Number(existingOrder.transportTotal) > 0
+      ? String(Number(existingOrder.transportTotal))
+      : "";
+  });
 
   const [selectedTruckKg, setSelectedTruckKg] = React.useState<number>(
     wsSettings.truckCapacityPresetsKg[
@@ -680,7 +699,8 @@ export function OrderComposer({ existingOrder }: OrderComposerProps) {
           })),
         });
         targetId = created.data.id;
-      } else if (existingOrder && existingOrder.status !== "COMPLETED") {
+      } else if (existingOrder && !isPushed) {
+        // Always persist latest composer edits (even when already COMPLETED!) before pushing
         await quickOrderService.updateQuickOrder(targetId, {
           title: resolvedTitle,
           customerId: isWalkIn ? null : selectedCustomer?.id ?? null,
