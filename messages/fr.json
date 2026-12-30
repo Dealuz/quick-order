@@ -12,7 +12,16 @@
     "loggingIn": "Connexion...",
     "loginError": "Email ou mot de passe invalide. Veuillez réessayer.",
     "welcomeBack": "Bon retour",
-    "loginDesc": "Connectez-vous pour commencer à prendre des commandes"
+    "loginDesc": "Connectez-vous pour commencer à prendre des commandes",
+    "ssoBadge": "Connexion unique (PKCE)",
+    "ssoDesc": "Connectez-vous avec votre compte Dealuz pour saisir des commandes selon vos permissions.",
+    "signInWithDealuz": "Se connecter avec Dealuz",
+    "ssoFooter": "Vous serez redirigé vers Dealuz Core pour vous authentifier en toute sécurité.",
+    "errorInvalidState": "Votre session de connexion a expiré ou n'a pas pu être vérifiée. Veuillez réessayer.",
+    "errorTokenExchange": "Impossible de finaliser la connexion avec Dealuz. Veuillez réessayer.",
+    "errorNetwork": "Impossible de joindre le serveur d'authentification Dealuz. Vérifiez votre connexion internet.",
+    "errorDenied": "La connexion a été annulée ou refusée. Veuillez réessayer.",
+    "errorGeneric": "Échec de la connexion. Veuillez réessayer."
   },
   "nav": {
     "dashboard": "Tableau de bord",

@@ -12,7 +12,16 @@
     "loggingIn": "Kwinjira...",
     "loginError": "Imeli cyangwa ijambo ry'ibanga si byo. Ongera ugerageze.",
     "welcomeBack": "Murakaza neza",
-    "loginDesc": "Injira utangire kwandika amatumiza"
+    "loginDesc": "Injira utangire kwandika amatumiza",
+    "ssoBadge": "Kwinjira na Dealuz (PKCE)",
+    "ssoDesc": "Injira ukoresheje konti yawe ya Dealuz wandike amatumiza ukurikije uburenganzira wahawe.",
+    "signInWithDealuz": "Injira na Dealuz",
+    "ssoFooter": "Urajyanwa kuri Dealuz Core wemeze umwirondoro wawe mu mutekano.",
+    "errorInvalidState": "Igihe cyo kwinjira cyarangiye cyangwa nticyashoboye kugenzurwa. Ongera ugerageze.",
+    "errorTokenExchange": "Ntibyashobotse kurangiza kwinjira muri Dealuz. Ongera ugerageze.",
+    "errorNetwork": "Ntibyashobotse kugera kuri seriveri ya Dealuz. Genzura interineti yawe.",
+    "errorDenied": "Kwinjira byahagaritswe cyangwa byanzwe. Ongera ugerageze.",
+    "errorGeneric": "Kwinjira byanze. Ongera ugerageze."
   },
   "nav": {
     "dashboard": "Ibiboneka",

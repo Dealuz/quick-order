@@ -17,13 +17,12 @@ import {
 } from "@/components/ui/card";
 import { clearLegacyAuthStorage } from "@/lib/auth-tokens";
 
-const ERROR_MESSAGES: Record<string, string> = {
-  invalid_oauth_state:
-    "Your sign-in session expired or could not be verified. Please try again.",
-  token_exchange_failed:
-    "Could not complete sign-in with Dealuz. Please try again.",
-  oauth_network_error:
-    "Unable to reach Dealuz authentication server. Check your internet connection.",
+const ERROR_KEY_MAP: Record<string, string> = {
+  invalid_oauth_state: "auth.errorInvalidState",
+  token_exchange_failed: "auth.errorTokenExchange",
+  oauth_network_error: "auth.errorNetwork",
+  oauth_denied: "auth.errorDenied",
+  oauth_failed: "auth.errorGeneric",
 };
 
 export default function LoginPage() {
@@ -39,10 +38,10 @@ export default function LoginPage() {
   }, []);
 
   const errorText = oauthError
-    ? ERROR_MESSAGES[oauthError] || oauthError
+    ? t(ERROR_KEY_MAP[oauthError] || "auth.errorGeneric")
     : null;
 
-  const ssoLoginHref = `/api/auth/login?locale=${encodeURIComponent(locale)}&returnTo=${encodeURIComponent("/dashboard")}`;
+  const ssoLoginHref = `/api/auth/login?locale=${encodeURIComponent(locale)}&returnTo=${encodeURIComponent(`/${locale}/dashboard`)}`;
 
   return (
     <div className="relative min-h-screen flex flex-col justify-between overflow-hidden bg-background text-foreground transition-colors duration-300">
@@ -80,14 +79,13 @@ export default function LoginPage() {
               />
               <Badge variant="secondary" className="mb-2 gap-1.5 text-xs">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                Single Sign-On (PKCE)
+                {t("auth.ssoBadge")}
               </Badge>
               <CardTitle className="text-xl font-bold tracking-tight">
                 {t("app.name")}
               </CardTitle>
               <CardDescription className="text-xs sm:text-sm">
-                Sign in with your Dealuz account to capture orders with
-                workspace-controlled permissions.
+                {t("auth.ssoDesc")}
               </CardDescription>
             </CardHeader>
 
@@ -112,19 +110,15 @@ export default function LoginPage() {
                 >
                   D
                 </span>
-                <span>Sign in with Dealuz</span>
+                <span>{t("auth.signInWithDealuz")}</span>
                 <ArrowRight className="h-4 w-4 ml-auto" />
               </a>
 
               <div className="rounded-lg bg-muted/50 border border-border/60 p-3.5 text-xs text-muted-foreground space-y-1">
                 <p className="font-semibold text-foreground">
-                  No separate password needed
+                  {t("auth.ssoBadge")}
                 </p>
-                <p>
-                  You will be redirected to Dealuz Core to authenticate once.
-                  Your session is protected with HttpOnly cookies and scoped to
-                  Quick Order permissions.
-                </p>
+                <p>{t("auth.ssoFooter")}</p>
               </div>
             </CardContent>
           </Card>

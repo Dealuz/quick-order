@@ -35,12 +35,20 @@ api.interceptors.response.use(
         refreshPromise = axios
           .post("/api/auth/refresh", {}, { withCredentials: true })
           .then(() => undefined)
-          .catch((refreshErr) => {
-            if (typeof window !== "undefined") {
+          .catch((refreshErr: AxiosError) => {
+            const refreshStatus = refreshErr?.response?.status;
+            // Only clear session & redirect when refresh truly rejected the session (400/401).
+            // Never log users out or discard unsaved order drafts during transient 502/503 outages.
+            if (
+              typeof window !== "undefined" &&
+              (refreshStatus === 400 || refreshStatus === 401)
+            ) {
               clearLegacyAuthStorage();
               document.cookie =
                 "AUTH_SESSION_FLAG=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
-              window.location.href = "/login";
+              const localeMatch = window.location.pathname.match(/^\/(en|fr|rw)(?:\/|$)/);
+              const localePrefix = localeMatch ? `/${localeMatch[1]}` : "";
+              window.location.href = `${localePrefix}/login`;
             }
             throw refreshErr;
           })
