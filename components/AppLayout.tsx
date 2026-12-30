@@ -70,12 +70,17 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   React.useEffect(() => {
     const init = async () => {
+      const hadSessionFlag =
+        typeof document !== "undefined" &&
+        document.cookie.includes("AUTH_SESSION_FLAG=true");
       const loggedUser = await checkAuth();
       if (!loggedUser) {
         document.cookie =
           "AUTH_SESSION_FLAG=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
         setIsAuthChecking(false);
-        toast.error(t("errors.unauthorized"));
+        if (hadSessionFlag) {
+          toast.error(t("errors.unauthorized"));
+        }
         router.push("/login");
         return;
       }
