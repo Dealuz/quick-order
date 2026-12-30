@@ -9,6 +9,8 @@ export interface BulkPushResponseData {
   results?: Array<{ id: string; success: boolean; error?: string }>;
   successCount?: number;
   failCount?: number;
+  pushedCount?: number;
+  failedCount?: number;
   successful?: string[];
   failed?: string[];
 }
@@ -19,6 +21,12 @@ export function parseBulkPushCounts(data?: BulkPushResponseData | null): {
 } {
   if (!data) {
     return { successCount: 0, failCount: 0 };
+  }
+  if (typeof data.pushedCount === "number" || typeof data.failedCount === "number") {
+    return {
+      successCount: data.pushedCount ?? 0,
+      failCount: data.failedCount ?? 0,
+    };
   }
   if (typeof data.successCount === "number" || typeof data.failCount === "number") {
     return {
