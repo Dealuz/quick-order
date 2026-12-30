@@ -34,6 +34,10 @@ import dayjs from "dayjs";
 import Link from "next/link";
 import api from "@/lib/api";
 import { buildReceiptHtml } from "@/lib/receipt-html";
+import {
+  toBaseQuantityForValidation,
+  type UoMRelationshipLike,
+} from "@/lib/order-helpers";
 
 // Shadcn components
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -203,44 +207,103 @@ export default function OrderDetailPage() {
   // filteredProducts: server already filtered, just slice for display
   const filteredProducts = React.useMemo(() => products.slice(0, 100), [products]);
 
-  // Check stock and last transport price
+  const [uomRelationships, setUomRelationships] = React.useState<UoMRelationshipLike[]>([]);
+  const pendingEditRestoreRef = React.useRef<{
+    productId: string;
+    unitPrice: number;
+    uomId: string;
+    transportPrice: number;
+  } | null>(null);
+
+  // Check stock, transport price & UoM relationships independently
   React.useEffect(() => {
+    setAvailableStock(null);
+    setLastTransportPrice(0);
+    setUomRelationships([]);
     if (!selectedProduct || !selectedStockId || isPushed) {
-      setAvailableStock(null);
-      setLastTransportPrice(0);
+      setHasTransport(false);
+      setTransportPrice("");
       return;
     }
+    let cancelled = false;
     const checkDetails = async () => {
       setIsCheckingStock(true);
       try {
         const stockId = selectedStockId === "all" ? selectedProduct.stockId : selectedStockId;
-        const stockRes = await quickOrderService.getStockAvailability(selectedProduct.id, stockId);
-        if (stockRes.success) {
-          const qty = stockRes.data.available ?? (stockRes.data as any).availableQuantity;
+        const [stockSettled, priceSettled, relSettled] = await Promise.allSettled([
+          quickOrderService.getStockAvailability(selectedProduct.id, stockId),
+          quickOrderService.getTransportPrice(selectedProduct.id, stockId),
+          api.get(`/unit-of-measure/relationships/${stockId}`),
+        ]);
+        if (cancelled) return;
+        if (stockSettled.status === "fulfilled" && stockSettled.value.success) {
+          const qty = stockSettled.value.data.available ?? (stockSettled.value.data as any).availableQuantity;
           setAvailableStock(qty !== undefined ? Number(qty) : 0);
+        } else {
+          setAvailableStock(null);
         }
-        const priceRes = await quickOrderService.getTransportPrice(selectedProduct.id, stockId);
-        if (priceRes.success && priceRes.data.price !== undefined) {
-          setLastTransportPrice(Number(priceRes.data.price));
-          if (hasTransport) setTransportPrice(Number(priceRes.data.price));
+        if (
+          relSettled.status === "fulfilled" &&
+          relSettled.value.data?.success &&
+          Array.isArray(relSettled.value.data.data)
+        ) {
+          setUomRelationships(relSettled.value.data.data);
+        } else {
+          setUomRelationships([]);
         }
-      } catch (err) {
-        // ignore
+        if (
+          priceSettled.status === "fulfilled" &&
+          priceSettled.value.success &&
+          priceSettled.value.data.price !== undefined
+        ) {
+          setLastTransportPrice(Number(priceSettled.value.data.price));
+        } else {
+          setLastTransportPrice(0);
+        }
       } finally {
-        setIsCheckingStock(false);
+        if (!cancelled) {
+          setIsCheckingStock(false);
+        }
       }
     };
     checkDetails();
-  }, [selectedProduct, selectedStockId, hasTransport, isPushed]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProduct, selectedStockId, isPushed]);
 
-  // Pre-fill price/UoM
+  React.useEffect(() => {
+    if (!hasTransport) {
+      setTransportPrice("");
+      return;
+    }
+    if (lastTransportPrice > 0) {
+      setTransportPrice((prev) => (prev === "" || prev === 0 ? lastTransportPrice : prev));
+    }
+  }, [hasTransport, lastTransportPrice]);
+
+  // Pre-fill price/UoM without clobbering stored values during line edit
   React.useEffect(() => {
     if (selectedProduct) {
-      setUnitPrice(Number(selectedProduct.sellingPrice) || 0);
-      setSelectedUomId(selectedProduct.uomId);
+      const pending = pendingEditRestoreRef.current;
+      if (pending && pending.productId === selectedProduct.id) {
+        pendingEditRestoreRef.current = null;
+        setUnitPrice(pending.unitPrice);
+        setSelectedUomId(pending.uomId);
+        setHasTransport(pending.transportPrice > 0);
+        setTransportPrice(pending.transportPrice > 0 ? pending.transportPrice : "");
+      } else {
+        setUnitPrice(Number(selectedProduct.sellingPrice) || 0);
+        setSelectedUomId(selectedProduct.uomId);
+        setHasTransport(false);
+        setTransportPrice("");
+      }
     } else {
+      pendingEditRestoreRef.current = null;
       setUnitPrice("");
       setSelectedUomId("");
+      setHasTransport(false);
+      setTransportPrice("");
     }
   }, [selectedProduct]);
 
@@ -263,6 +326,35 @@ export default function OrderDetailPage() {
     return uoms.filter((u) => u.category === selectedProductUom.category && u.status === "ENABLED");
   }, [selectedProductUom, uoms]);
 
+  const requestedBaseQty = React.useMemo(() => {
+    if (!selectedProduct || quantity === "") return 0;
+    return toBaseQuantityForValidation(
+      Number(quantity) || 0,
+      selectedUomId || selectedProduct.uomId,
+      selectedProduct.uomId,
+      uomRelationships,
+    );
+  }, [quantity, selectedUomId, selectedProduct, uomRelationships]);
+
+  const alreadyInOrderBaseQty = React.useMemo(() => {
+    if (!selectedProduct) return 0;
+    return items
+      .filter((it) => it.productId === selectedProduct.id)
+      .reduce(
+        (sum, it) =>
+          sum +
+          toBaseQuantityForValidation(
+            it.quantity,
+            it.uomId,
+            selectedProduct.uomId,
+            uomRelationships,
+          ),
+        0,
+      );
+  }, [items, selectedProduct, uomRelationships]);
+
+  const totalRequestedBaseQty = alreadyInOrderBaseQty + requestedBaseQty;
+
   const handleAddItem = () => {
     if (!selectedProduct) {
       toast.warning("Please select a product");
@@ -272,8 +364,8 @@ export default function OrderDetailPage() {
       toast.warning(t("errors.minQuantity"));
       return;
     }
-    if (availableStock !== null && Number(quantity) > availableStock) {
-      toast.error(`Cannot add item: Only ${availableStock} ${selectedProduct.uom?.symbol || selectedProduct.uom.symbol} available in stock.`);
+    if (availableStock !== null && totalRequestedBaseQty > availableStock) {
+      toast.error(`Cannot add item: Only ${availableStock} ${selectedProduct.uom?.symbol || selectedProduct.uom.symbol} available in stock (total in order would be ${totalRequestedBaseQty} ${selectedProduct.uom?.symbol || selectedProduct.uom.symbol}).`);
       return;
     }
     if (unitPrice === "" || Number(unitPrice) < 0) {
@@ -351,6 +443,12 @@ export default function OrderDetailPage() {
     }
 
     if (prod) {
+      pendingEditRestoreRef.current = {
+        productId: prod.id,
+        unitPrice: item.unitPrice,
+        uomId: item.uomId,
+        transportPrice: item.transportPrice,
+      };
       setSelectedProduct(prod);
       setQuantity(item.quantity);
       setUnitPrice(item.unitPrice);

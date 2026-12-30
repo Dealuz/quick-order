@@ -19,6 +19,8 @@ export async function GET(request: NextRequest) {
   const returnTo = isSafeReturnPath(
     request.cookies.get(DEALUZ_BFF_COOKIES.RETURN_TO)?.value
   );
+  const localeMatch = returnTo.match(/^\/(en|fr|rw)(\/|$)/);
+  const localePrefix = localeMatch ? `/${localeMatch[1]}` : "/en";
 
   const origin =
     process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") || url.origin;
@@ -29,15 +31,19 @@ export async function GET(request: NextRequest) {
     res.cookies.set(DEALUZ_BFF_COOKIES.RETURN_TO, "", getExpiredCookieOptions());
   };
 
-  const failRedirect = (reason: string) => {
+  const failRedirect = (code: string) => {
     const res = NextResponse.redirect(
-      `${origin}/login?error=${encodeURIComponent(reason)}`
+      `${origin}${localePrefix}/login?error=${encodeURIComponent(code)}`
     );
     clearPkceCookies(res);
     return res;
   };
 
-  if (oauthError) return failRedirect(oauthError);
+  if (oauthError) {
+    const mappedCode =
+      oauthError === "access_denied" ? "oauth_denied" : "oauth_failed";
+    return failRedirect(mappedCode);
+  }
   if (!code || !state || !storedState || state !== storedState || !codeVerifier) {
     return failRedirect("invalid_oauth_state");
   }
@@ -64,7 +70,7 @@ export async function GET(request: NextRequest) {
     const tokenData = payload?.data ?? payload;
 
     if (!tokenRes.ok || !tokenData?.access_token || !tokenData?.refresh_token) {
-      return failRedirect(payload?.message || "token_exchange_failed");
+      return failRedirect("token_exchange_failed");
     }
 
     const response = NextResponse.redirect(`${origin}${returnTo}`);

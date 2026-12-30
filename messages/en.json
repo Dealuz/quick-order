@@ -12,7 +12,16 @@
     "loggingIn": "Signing in...",
     "loginError": "Invalid email or password. Please try again.",
     "welcomeBack": "Welcome back",
-    "loginDesc": "Sign in to start taking orders"
+    "loginDesc": "Sign in to start taking orders",
+    "ssoBadge": "Single Sign-On (PKCE)",
+    "ssoDesc": "Sign in with your Dealuz account to capture orders with workspace-controlled permissions.",
+    "signInWithDealuz": "Sign in with Dealuz",
+    "ssoFooter": "You will be redirected to Dealuz Core to authenticate securely.",
+    "errorInvalidState": "Your sign-in session expired or could not be verified. Please try again.",
+    "errorTokenExchange": "Could not complete sign-in with Dealuz. Please try again.",
+    "errorNetwork": "Unable to reach Dealuz authentication server. Check your internet connection.",
+    "errorDenied": "Sign-in was cancelled or denied. Please try again.",
+    "errorGeneric": "Sign-in failed. Please try again."
   },
   "nav": {
     "dashboard": "Dashboard",

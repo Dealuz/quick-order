@@ -11,6 +11,7 @@ import {
   QUICK_ORDER_CLIENT_ID,
   QUICK_ORDER_SCOPES,
   refreshOAuthTokenSingleFlight,
+  TransientOAuthError,
 } from "./dealuz-oauth";
 
 test("PKCE S256 verifier and RFC 7636 challenge vector match exactly", async () => {
@@ -52,11 +53,12 @@ test("Quick Order Clean Cutover removes password login form and localStorage JWT
     path.join(root, "app/[locale]/login/page.tsx"),
     "utf8"
   );
-  assert.match(loginPage, /Sign in with Dealuz/);
+  assert.match(loginPage, /signInWithDealuz/);
   assert.match(loginPage, /\/api\/auth\/login/);
   assert.match(loginPage, /clearLegacyAuthStorage/);
   assert.doesNotMatch(loginPage, /type="password"/);
   assert.doesNotMatch(loginPage, /<(input|button|select|textarea)\b/);
+  assert.doesNotMatch(loginPage, /ERROR_MESSAGES\[oauthError\] \|\| oauthError/);
 
   const apiSrc = fs.readFileSync(path.join(root, "lib/api.ts"), "utf8");
   assert.match(apiSrc, /baseURL:\s*"\/api\/proxy"/);
@@ -105,4 +107,23 @@ test("refreshOAuthTokenSingleFlight deduplicates concurrent rotating-token refre
   assert.equal(r1?.access_token, "new-at");
   assert.equal(r2?.refresh_token, "new-rt");
   assert.equal(r3?.access_token, "new-at");
+
+  // Immediate sequential reuse within the 5s grace window reuses rotated tokens instead of double-spending
+  const r4 = await refreshOAuthTokenSingleFlight("same-rt", mockFetch);
+  assert.equal(fetchCalls, 1);
+  assert.equal(r4?.access_token, "new-at");
+});
+
+test("refreshOAuthTokenSingleFlight distinguishes 401 expiry (null) from 503 outage (TransientOAuthError)", async () => {
+  const fetch401: typeof fetch = (async () =>
+    ({ ok: false, status: 401 }) as Response) as typeof fetch;
+  const expired = await refreshOAuthTokenSingleFlight("expired-rt", fetch401);
+  assert.equal(expired, null);
+
+  const fetch503: typeof fetch = (async () =>
+    ({ ok: false, status: 503 }) as Response) as typeof fetch;
+  await assert.rejects(
+    () => refreshOAuthTokenSingleFlight("outage-rt", fetch503),
+    (err: unknown) => err instanceof TransientOAuthError && err.status === 503
+  );
 });
