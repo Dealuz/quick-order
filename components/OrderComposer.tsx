@@ -43,6 +43,7 @@ import {
   formatConvertedStock,
   formatMoney,
   formatWeightCompact,
+  isBelowPriceFloor,
   parseWorkspaceQuickOrderSettings,
 } from "@/lib/quick-order-v2";
 import {
@@ -416,6 +417,23 @@ export function OrderComposer({ existingOrder }: OrderComposerProps) {
     if (!Number.isFinite(price) || price < 0) {
       toast.error(t("errors.minPrice"));
       return;
+    }
+
+    // Owner Shield (Doc #13): hard-block non-owners selling below minSellingPrice
+    const isOwnerOrAdmin =
+      user?.role === "STOCK_OWNER" || user?.role === "ADMIN";
+    if (!isOwnerOrAdmin && wsSettings.enableOwnerShield) {
+      const floorCheck = isBelowPriceFloor({
+        unitPrice: price,
+        minSellingPriceBase: activeProduct.minSellingPrice,
+        multiplierToBase: selectedEntryUom.multiplierToBase,
+      });
+      if (floorCheck.blocked) {
+        toast.error(
+          `Owner Shield: minimum allowed price is ${formatMoney(floorCheck.floorPrice, wsSettings.currency)} per ${selectedEntryUom.symbol}`,
+        );
+        return;
+      }
     }
 
     const line: ComposerOrderItem = {
