@@ -12,10 +12,16 @@ import {
   QUICK_ORDER_SCOPES,
 } from "@/lib/dealuz-oauth";
 
+const SUPPORTED_LOCALES = new Set(["en", "fr", "rw"]);
+
 export async function GET(request: NextRequest) {
   const url = new URL(request.url);
-  const locale = url.searchParams.get("locale") || "en";
-  const returnTo = isSafeReturnPath(url.searchParams.get("returnTo"));
+  const rawLocale = (url.searchParams.get("locale") || "en").toLowerCase();
+  const locale = SUPPORTED_LOCALES.has(rawLocale) ? rawLocale : "en";
+  const rawReturnTo = isSafeReturnPath(url.searchParams.get("returnTo"));
+  const returnTo = /^\/(en|fr|rw)(\/|$)/.test(rawReturnTo)
+    ? rawReturnTo
+    : `/${locale}${rawReturnTo}`;
 
   const codeVerifier = generateCodeVerifier();
   const codeChallenge = await generateCodeChallenge(codeVerifier);

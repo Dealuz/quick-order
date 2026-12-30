@@ -5,6 +5,7 @@ import {
   DEALUZ_BFF_COOKIES,
   getApiBaseUrl,
   refreshOAuthTokenSingleFlight,
+  TransientOAuthError,
   type BffTokenPayload,
 } from "@/lib/dealuz-oauth";
 
@@ -20,6 +21,13 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  const withRotatedCookies = (res: NextResponse) => {
+    if (rotatedTokens) {
+      applyBffTokenCookies(res, rotatedTokens);
+    }
+    return res;
+  };
+
   const fetchUserInfo = (token: string) =>
     fetch(`${getApiBaseUrl()}/oauth/userinfo`, {
       method: "GET",
@@ -27,31 +35,80 @@ export async function GET(request: NextRequest) {
       cache: "no-store",
     });
 
-  let upstreamRes = accessToken ? await fetchUserInfo(accessToken) : null;
-
-  if ((!upstreamRes || upstreamRes.status === 401) && refreshToken) {
-    const td = await refreshOAuthTokenSingleFlight(refreshToken);
-    if (td) {
-      rotatedTokens = td;
-      upstreamRes = await fetchUserInfo(td.access_token);
+  try {
+    let upstreamRes: Response | null = null;
+    if (accessToken) {
+      try {
+        upstreamRes = await fetchUserInfo(accessToken);
+      } catch {
+        return NextResponse.json(
+          { success: false, message: "Authentication service temporarily unavailable" },
+          { status: 502 }
+        );
+      }
     }
-  }
 
-  if (!upstreamRes || !upstreamRes.ok) {
-    const failRes = NextResponse.json(
-      { success: false, message: "Session invalid or expired" },
-      { status: upstreamRes?.status === 403 ? 403 : 401 }
-    );
-    if (!upstreamRes || upstreamRes.status === 401) {
+    if ((!upstreamRes || upstreamRes.status === 401) && refreshToken) {
+      const td = await refreshOAuthTokenSingleFlight(refreshToken);
+      if (td) {
+        rotatedTokens = td;
+        upstreamRes = await fetchUserInfo(td.access_token);
+      } else {
+        const failRes = NextResponse.json(
+          { success: false, message: "Session expired" },
+          { status: 401 }
+        );
+        clearBffAuthCookies(failRes);
+        return failRes;
+      }
+    }
+
+    if (!upstreamRes) {
+      const failRes = NextResponse.json(
+        { success: false, message: "Session invalid or expired" },
+        { status: 401 }
+      );
       clearBffAuthCookies(failRes);
+      return failRes;
     }
-    return failRes;
-  }
 
-  const body = await upstreamRes.json();
-  const res = NextResponse.json(body, { status: 200 });
-  if (rotatedTokens) {
-    applyBffTokenCookies(res, rotatedTokens);
+    if (!upstreamRes.ok) {
+      const isAuthFailure = upstreamRes.status === 401;
+      const status =
+        upstreamRes.status === 403
+          ? 403
+          : isAuthFailure
+            ? 401
+            : upstreamRes.status >= 500
+              ? upstreamRes.status
+              : 502;
+      const failRes = NextResponse.json(
+        {
+          success: false,
+          message: isAuthFailure
+            ? "Session invalid or expired"
+            : "Failed to load user profile",
+        },
+        { status }
+      );
+      // Always persist rotated cookies if a rotation succeeded; only clear cookies on 401 without fresh rotation
+      if (rotatedTokens) {
+        applyBffTokenCookies(failRes, rotatedTokens);
+      } else if (isAuthFailure) {
+        clearBffAuthCookies(failRes);
+      }
+      return failRes;
+    }
+
+    const body = await upstreamRes.json();
+    return withRotatedCookies(NextResponse.json(body, { status: 200 }));
+  } catch (err) {
+    const status = err instanceof TransientOAuthError ? err.status : 502;
+    return withRotatedCookies(
+      NextResponse.json(
+        { success: false, message: "Temporary authentication service error" },
+        { status }
+      )
+    );
   }
-  return res;
 }

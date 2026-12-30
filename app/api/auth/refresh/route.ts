@@ -4,6 +4,7 @@ import {
   clearBffAuthCookies,
   DEALUZ_BFF_COOKIES,
   refreshOAuthTokenSingleFlight,
+  TransientOAuthError,
 } from "@/lib/dealuz-oauth";
 
 export async function POST(request: NextRequest) {
@@ -29,10 +30,12 @@ export async function POST(request: NextRequest) {
     const res = NextResponse.json({ success: true });
     applyBffTokenCookies(res, tokenData);
     return res;
-  } catch {
+  } catch (err) {
+    // Keep cookies intact on transient 5xx / network outages
+    const status = err instanceof TransientOAuthError ? err.status : 502;
     return NextResponse.json(
-      { success: false, message: "Refresh network error" },
-      { status: 502 }
+      { success: false, message: "Refresh service temporarily unavailable" },
+      { status }
     );
   }
 }

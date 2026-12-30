@@ -175,43 +175,91 @@ export function clearBffAuthCookies(response: CookieSetterResponse): void {
 }
 
 /**
- * Server-side single-flight deduplicator for rotating refresh tokens:
- * Prevents concurrent BFF refresh calls with the same refresh token from
- * double-spending a rotated token and triggering reuse family revocation.
+ * Thrown when the upstream OAuth token endpoint encounters a transient 5xx or
+ * network failure (as opposed to 400/401 invalid/expired refresh token).
+ * Callers must NOT clear auth cookies or log the user out on transient errors.
+ */
+export class TransientOAuthError extends Error {
+  status: number;
+  constructor(message: string, status = 502) {
+    super(message);
+    this.name = "TransientOAuthError";
+    this.status = status;
+  }
+}
+
+/**
+ * Server-side single-flight deduplicator + short grace cache for rotating refresh tokens:
+ * - Concurrent calls with the same refreshToken share one upstream POST /oauth/token.
+ * - Completed rotations are cached for 5 seconds so near-simultaneous /me + /refresh
+ *   requests carrying the same pre-rotation browser cookie reuse the fresh tokens
+ *   instead of replaying the revoked token and triggering family revocation.
+ * - Only HTTP 400/401 returns null (expired/invalid session); 5xx/network throws
+ *   TransientOAuthError so temporary outages never sign users out.
  */
 const inflightRefreshMap = new Map<string, Promise<BffTokenPayload | null>>();
+const recentRotationMap = new Map<
+  string,
+  { tokens: BffTokenPayload; expiresAt: number }
+>();
+const ROTATION_GRACE_MS = 5_000;
 
 export function refreshOAuthTokenSingleFlight(
   refreshToken: string,
   fetcher: typeof fetch = globalThis.fetch
 ): Promise<BffTokenPayload | null> {
+  const cached = recentRotationMap.get(refreshToken);
+  if (cached) {
+    if (cached.expiresAt > Date.now()) {
+      return Promise.resolve(cached.tokens);
+    }
+    recentRotationMap.delete(refreshToken);
+  }
+
   const existing = inflightRefreshMap.get(refreshToken);
   if (existing) {
     return existing;
   }
 
   const promise = (async (): Promise<BffTokenPayload | null> => {
-    const res = await fetcher(`${getApiBaseUrl()}/oauth/token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        grant_type: "refresh_token",
-        client_id: QUICK_ORDER_CLIENT_ID,
-        refresh_token: refreshToken,
-      }),
-      cache: "no-store",
-    });
+    let res: Response;
+    try {
+      res = await fetcher(`${getApiBaseUrl()}/oauth/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          grant_type: "refresh_token",
+          client_id: QUICK_ORDER_CLIENT_ID,
+          refresh_token: refreshToken,
+        }),
+        cache: "no-store",
+      });
+    } catch {
+      throw new TransientOAuthError("OAuth token endpoint unreachable", 502);
+    }
+
+    if (res.status === 400 || res.status === 401) {
+      return null;
+    }
 
     if (!res.ok) {
-      return null;
+      throw new TransientOAuthError(
+        `OAuth token endpoint returned ${res.status}`,
+        res.status >= 500 ? res.status : 502
+      );
     }
 
     const json = (await res.json()) as any;
     const td = json?.data ?? json;
     if (!td?.access_token || !td?.refresh_token) {
-      return null;
+      throw new TransientOAuthError("Invalid OAuth token payload", 502);
     }
-    return td as BffTokenPayload;
+    const tokens = td as BffTokenPayload;
+    recentRotationMap.set(refreshToken, {
+      tokens,
+      expiresAt: Date.now() + ROTATION_GRACE_MS,
+    });
+    return tokens;
   })().finally(() => {
     inflightRefreshMap.delete(refreshToken);
   });
