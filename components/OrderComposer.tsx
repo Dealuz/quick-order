@@ -43,6 +43,7 @@ import {
   formatConvertedStock,
   formatMoney,
   formatWeightCompact,
+  isBelowPriceFloor,
   parseWorkspaceQuickOrderSettings,
 } from "@/lib/quick-order-v2";
 import {
@@ -242,7 +243,14 @@ export function OrderComposer({ existingOrder }: OrderComposerProps) {
       const expected = Math.round(((Number(existingOrder.totalWeightKg) || 0) / 1000) * rate * 100) / 100;
       return Math.abs(savedTransport - expected) > 0.01;
     }
-    return false;
+    const perUnitExpected =
+      Math.round(
+        (existingOrder.items ?? []).reduce(
+          (sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.transportPrice) || 0),
+          0,
+        ) * 100,
+      ) / 100;
+    return Math.abs(savedTransport - perUnitExpected) > 0.01;
   });
   const [transportOverride, setTransportOverride] = React.useState<string>(() => {
     if (!existingOrder) return "";
@@ -416,6 +424,23 @@ export function OrderComposer({ existingOrder }: OrderComposerProps) {
     if (!Number.isFinite(price) || price < 0) {
       toast.error(t("errors.minPrice"));
       return;
+    }
+
+    // Owner Shield (Doc #13): hard-block non-owners selling below minSellingPrice
+    const isOwnerOrAdmin =
+      user?.role === "STOCK_OWNER" || user?.role === "ADMIN";
+    if (!isOwnerOrAdmin && wsSettings.enableOwnerShield) {
+      const floorCheck = isBelowPriceFloor({
+        unitPrice: price,
+        minSellingPriceBase: activeProduct.minSellingPrice,
+        multiplierToBase: selectedEntryUom.multiplierToBase,
+      });
+      if (floorCheck.blocked) {
+        toast.error(
+          `Owner Shield: minimum allowed price is ${formatMoney(floorCheck.floorPrice, wsSettings.currency)} per ${selectedEntryUom.symbol}`,
+        );
+        return;
+      }
     }
 
     const line: ComposerOrderItem = {

@@ -9,6 +9,7 @@ export interface WorkspaceQuickOrderSettings {
   transportPricingMode: TransportPricingMode;
   defaultTransportRatePerTon: number;
   truckCapacityPresetsKg: number[];
+  enableOwnerShield?: boolean;
 }
 
 export interface AllowedUomOption {
@@ -33,6 +34,7 @@ export interface QuickOrderSearchProduct {
   };
   allowedUoms: AllowedUomOption[];
   sellingPrice: number | null;
+  minSellingPrice?: number | null;
   availableStock: number;
   unitWeightKg: number | null;
   lastTransportPrice: number | null;
@@ -114,6 +116,7 @@ export function parseWorkspaceQuickOrderSettings(
       : 0,
     truckCapacityPresetsKg:
       rawPresets.length > 0 ? rawPresets : DEFAULT_TRUCK_PRESETS,
+    enableOwnerShield: Boolean(s.enableOwnerShield),
   };
 }
 
@@ -319,4 +322,28 @@ export function buildWhatsAppUrl(message: string, phone?: string | null, country
 export function buildSmsUrl(message: string, phone?: string | null): string {
   const cleanPhone = phone ? phone.replace(/[^\d+]/g, "") : "";
   return `sms:${cleanPhone}?body=${encodeURIComponent(message)}`;
+}
+
+/**
+ * Checks whether a Quick Order line price violates the Owner Shield price floor
+ * (scaled by the selected UoM pack multiplier).
+ */
+export function isBelowPriceFloor(params: {
+  unitPrice: number;
+  minSellingPriceBase?: number | null;
+  multiplierToBase?: number;
+}): { blocked: boolean; floorPrice: number } {
+  const base = Number(params.minSellingPriceBase ?? 0);
+  if (!Number.isFinite(base) || base <= 0) {
+    return { blocked: false, floorPrice: 0 };
+  }
+  const mult =
+    params.multiplierToBase && params.multiplierToBase > 0
+      ? params.multiplierToBase
+      : 1;
+  const floorPrice = Math.round(base * mult * 100) / 100;
+  return {
+    blocked: Number(params.unitPrice) + 0.005 < floorPrice,
+    floorPrice,
+  };
 }

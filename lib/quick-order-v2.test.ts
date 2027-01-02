@@ -6,6 +6,7 @@ import {
   computeOrderPreviewTotals,
   computeTruckLoad,
   formatConvertedStock,
+  isBelowPriceFloor,
   normalizeEacPhone,
   parseWorkspaceQuickOrderSettings,
 } from "./quick-order-v2";
@@ -36,6 +37,31 @@ test("0.5 of a 20 kg carton with 1,000 RWF base transport yields 10 kg (0.01T) a
   assert.equal(totals.totalTons, 0.01);
   assert.equal(totals.transportTotal, 500);
   assert.equal(totals.grandTotal, 12500);
+});
+
+test("isBelowPriceFloor blocks non-owner underpricing including UoM pack multipliers", () => {
+  const blocked = isBelowPriceFloor({
+    unitPrice: 10_500,
+    minSellingPriceBase: 11_000,
+    multiplierToBase: 1,
+  });
+  assert.equal(blocked.blocked, true);
+  assert.equal(blocked.floorPrice, 11_000);
+
+  const packBlocked = isBelowPriceFloor({
+    unitPrice: 110_000,
+    minSellingPriceBase: 10_000,
+    multiplierToBase: 12,
+  });
+  assert.equal(packBlocked.blocked, true);
+  assert.equal(packBlocked.floorPrice, 120_000);
+
+  const allowed = isBelowPriceFloor({
+    unitPrice: 125_000,
+    minSellingPriceBase: 10_000,
+    multiplierToBase: 12,
+  });
+  assert.equal(allowed.blocked, false);
 });
 
 test("PER_TON transport mode computes ratePerTon * totalTons and ignores per-item transportPrice", () => {
